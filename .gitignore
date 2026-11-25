@@ -1,0 +1,6 @@
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+wintouch.log
