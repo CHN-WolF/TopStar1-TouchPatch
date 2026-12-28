@@ -1,67 +1,107 @@
-[中文](说明.md) | **English**
+[中文](使用教程.md) | **English** · [← Back to README](README_EN.md)
 
-# TopStar1 TouchPatch User Guide
+# TopStar1 TouchPatch · User Guide
 
-## How to Use
+This guide is written for **TopStar1 touchscreen players, mouse users, and developers**, covering both drop-in installation and source builds, rhythm-game touch tuning, reading `wintouch.log`, pairing with `TopStar1-Crack-Fix`, restoring the original DLL, and troubleshooting.
 
-Copy the entire `TouchPatch` folder into the game root directory, right alongside `Client.exe` and `CVTouchAPI.dll`. Keep it at one level deep—`build.bat` copies the compiled DLL to its parent directory, so nesting it inside another subfolder will copy the DLL to the wrong place.
+---
 
-Correct directory layout:
+## 1. Two Installation Methods
+
+### 1. Drop-In Prebuilt DLL (Recommended for Most Players)
+If you do not need to edit the C source, no compiler is required — use the bundled 32-bit [CVTouchAPI.dll](../CVTouchAPI.dll) directly:
+1. Completely close `Client.exe`.
+2. Open your TopStar1 game root directory and back up the original `CVTouchAPI.dll` by renaming it to `CVTouchAPI.nexio.dll`.
+3. Copy [CVTouchAPI.dll](../CVTouchAPI.dll) from this repository into the game root directory right next to `Client.exe`.
+4. Launch the game and test touch or mouse input.
+
+### 2. Rebuilding from Source Inside the Game Folder
+If you want to modify `CVTouchAPI.c` and rebuild, copy this entire folder (for example as `TouchPatch\`) into the game root directory on the **same level** as `Client.exe` and `CVTouchAPI.dll`. Keep it **one level deep** — [build.bat](../build.bat) deploys to its parent directory, so nesting it further copies the DLL to the wrong path.
+
+Correct folder layout:
 
 ```text
 <GameRoot>\
-  Client.exe
-  CVTouchAPI.dll       (loaded by the game)
-  TouchPatch\
-    build.bat
-    CVTouchAPI.c
-    CVTouchAPI.def
-    docs\
-      README.md
-      USER_GUIDE.md
+├── Client.exe
+├── CVTouchAPI.dll       # Active DLL loaded by the game (updated by build.bat)
+└── TouchPatch\
+    ├── build.bat
+    ├── CVTouchAPI.c
+    ├── CVTouchAPI.def
+    ├── CVTouchAPI.dll
+    └── docs\
 ```
 
-Close `Client.exe` first, then run `build.bat` inside `TouchPatch`. The compiled DLL will be copied to the parent folder, overwriting the one loaded by the game. If the game is still running, the copy will fail—close it and run `build.bat` again.
+Close `Client.exe`, then run [build.bat](../build.bat) inside `TouchPatch\`:
+- The script initializes the Visual Studio 2026 Build Tools x86 environment (`vcvarsall.bat x86`) and compiles a 32-bit `CVTouchAPI.dll`.
+- Before overwriting the parent folder's `CVTouchAPI.dll`, if `CVTouchAPI.nexio.dll` does not exist yet, it copies the existing DLL there as a backup (an existing backup is never overwritten).
+- After copying the new DLL, it automatically cleans up temporary `.obj`, `.lib`, and `.exp` build artifacts.
 
-## How the Game Originally Connects to Nexio
+---
 
-`Client.exe` loads `CVTouchAPI.dll` via `LoadLibrary` and resolves these exports:
+## 2. How It Works & Rhythm-Game Touch Fixes
 
-`CVTIsReg`, `CVTRegister`, `CVTUnRegister`, `CVTGetDeviceCount`, `CVTGetDevDetail`, `CVTStartDevice`, `CVTEnableTUIO`
+### 1. Nexio Initialization & 4-Finger Engine Limit
+- **How It Works**: At startup, `Client.exe` loads `CVTouchAPI.dll`, checks registration state, calls `CVTRegister` to supply its touch callback, verifies device count `> 0`, queries device details, and starts the device. Once that sequence succeeds, the game marks touch input as active.
+- **Engine 4-Finger Limit**: TopStar1's internal input buffer only allocates slots for **4 simultaneous touch points**, normalizing each coordinate to `0–32767` before scaling by screen dimensions. Regardless of hardware finger count, the game engine can track at most **4 fingers**, and this shim delivers up to 4 points accordingly.
 
-Initialization order: proceed if not registered yet, `CVTRegister` must succeed, device count must be `> 0`, and both device detail and start device must return `> 0`. Afterward, the byte at input-object offset `0xC` is set to `1` (this is the actual "touch opened" flag).
+### 2. Multi-Source Input Capture (WM_POINTER, WM_TOUCH & Mouse)
+Once `CVTRegister` is called, the DLL stores the game's callback and starts a background pump thread covering three Windows input paths:
+- **Multi-Touch (`WM_POINTER` & `WM_TOUCH`)**: Installs a `WH_GETMESSAGE` hook on process threads, subclasses the game window, and calls `RegisterPointerInputTarget` to receive `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` (via `GetPointerFrameInfo`) as well as legacy `WM_TOUCH`, assigning each finger its own slot.
+- **Mouse Fallback (`WH_MOUSE_LL` & Window Clicks)**: Supports touchscreens that forward the primary finger as mouse input, and allows mouse-only users to click and drag seamlessly (`TouchCount = 1` when using mouse input alone).
 
-In the struct passed to `CVTRegister`, offset `0x10` is the callback and offset `0x1C` is the input object. The callback uses `cdecl` with 3 parameters: point array, point count, and input object. Each point is `0x14` bytes: `X` is a `WORD` at `0x0A`, and `Y` is a `WORD` at `0x0C`. The game divides both by `32767` and multiplies by its width and height to get screen coordinates.
+### 3. Disabling Gestures, Preventing Duplicate Points & 4 ms Heartbeat
+- **Pain Point**: Playing TopStar1 on a Windows touchscreen commonly hits three issues — Windows press-and-hold delays or swallows the first tap, holding a note triggers false `MISS` judgments, and stationary holds drop after a brief moment.
+- **Root Cause**:
+  1. By default, Windows enables press-and-hold right-click gestures, single-finger panning, and flicks on desktop windows.
+  2. During gameplay, single-finger tracking requires `TouchCount == 1` (counts `> 1` switch to multi-touch logic). While holding a finger still, the touchscreen's mirrored mouse cursor can drift slightly from the pointer slot; reporting both simultaneously bumps `TouchCount` to `2` and registers a `MISS`.
+  3. The game's input poller resets the active touch count to `0` if no callback arrives for roughly **20 ms**, and some touch drivers omit the `INCONTACT` flag on stationary update frames.
+- **How It Works & Outcome**:
+  1. After subclassing the game window, the shim calls `SetGestureConfig`, sets `MicrosoftTabletPenServiceProperty`, and swallows `WM_GESTURE` to disable press-and-hold, panning, and flicks so the first tap clicks immediately.
+  2. Whenever any multi-touch pointer slot is down, the mouse cursor is suppressed so it never adds a duplicate second point; active slots remain held until an explicit release or cancel event arrives.
+  3. The background thread raises Windows timer resolution to 1 ms (`winmm`) and dispatches normalized `0–32767` game-client coordinates every **~4 ms** while held, preventing the game's ~20 ms timeout from ever clearing active touches.
 
-The input object is `0x378` bytes total, allocated at `0x454B61` with vtable `0x56476C`. Raw points are written starting at offset `0x358` (8 bytes per point), fitting exactly 4 points before the end of the object. Thus the game supports at most 4 fingers; there is no room for a 5th.
+### 4. Companion Client.exe Patches in TopStar1-Crack-Fix
+Two additional improvements live inside `Client.exe` rather than `CVTouchAPI.dll` and are applied by the companion **`TopStar1-Crack-Fix`** repository (`脚本\apply_client_patches.py`):
+1. **Accurate `NexioOpen` Display**: Stock `Client.exe` always rendered `NexioOpen: false`; the companion patch checks the real touch initialization flag to show `true` or `false`.
+2. **First-Tap Focus Fix**: Stock `Client.exe` dropped input whenever the foreground window handle did not yet match the game's recorded handle; the companion patch ensures normal input handling runs even on the first tap.
 
-The polling function is at `0x4473C0`. It reads touch points when object `+0xC` is `1`, and mouse input when `0`. If point count `> 0` and previous frame count was `0`, it registers a press. If points are not updated for ~20 ms, the count resets to `0`. `TouchCount` on screen reflects this count; gameplay requires `TouchCount == 1` for single-finger tracking and treats `> 1` as multi-touch.
+---
 
-## What This DLL Does
+## 3. Verifying with wintouch.log & Restoring the Original DLL
 
-`CVTouchAPI.c` exports all functions expected by the game. Startup functions return success, while others return `0`. `CVTRegister` records the callback and input object and spawns a worker thread.
+### 1. Checking Touch Delivery via wintouch.log
+At runtime, the DLL appends diagnostic lines to `wintouch.log` in the game root directory (next to `CVTouchAPI.dll`). Healthy output includes:
+- `CVTRegister ...`: Confirms the game loaded this DLL and registered its touch callback;
+- `window ...` / `subclass ...`: Confirms the game window was found, subclassed, and configured to block gestures;
+- `first point x=... y=... count=1`: Confirms the first normalized touch coordinate reached the game;
+- `multi count=2` (or `3` / `4`): Confirms simultaneous multi-touch points were delivered.
 
-The thread performs three tasks:
+### 2. Restoring the Original Nexio DLL
+1. Completely close `Client.exe`.
+2. In your game root directory, copy `CVTouchAPI.nexio.dll` over `CVTouchAPI.dll` (or delete the patched `CVTouchAPI.dll` and rename `CVTouchAPI.nexio.dll` back to `CVTouchAPI.dll`).
+3. **Note**: Restoring `CVTouchAPI.dll` does not revert any patches made to `Client.exe`; to revert `Client.exe` as well, restore your original `Client.exe` backup.
 
-1. **Low-level mouse hook (`WH_MOUSE_LL`)**: Touchscreens forward the first finger as mouse input. The hook records its screen coordinates. When only this path is active, the callback reports 1 point (`TouchCount = 1`).
-2. **Per-thread `WH_GETMESSAGE` hook**: Intercepts `WM_POINTER` and calls `GetPointerFrameInfo`, assigning each finger its own slot and coordinates. After subclassing the game window, it calls `RegisterPointerInputTarget` so subsequent fingers also reach this handler, while disabling press-and-hold and single-finger pan gestures so the first tap isn't treated as a hold by Windows.
-3. **~4 ms periodic callback**: Sends active pointer slots first. When any finger slot is active, the mouse cursor is not added as an extra point (during a stationary hold, cursor and pointer coordinates diverge, which would raise `TouchCount` to `2` and cause a `MISS` in gameplay). Slots remain active until release rather than being cleared on frames lacking `INCONTACT`. Screen coordinates are converted to game client coordinates and mapped to `0..32767`. Continuous ~4 ms callbacks prevent hitting the game's ~20 ms timeout.
+---
 
-Up to 4 points are sent. At runtime, `wintouch.log` is written in the game directory to verify touch point delivery.
+## 4. FAQ & Troubleshooting
 
-## Two Patches in Client.exe
+### 1. build.bat Fails to Copy CVTouchAPI.dll to the Parent Directory?
+- **Root Cause**: `Client.exe` is still running and holding a lock on `CVTouchAPI.dll`, or `TouchPatch\` was nested inside an extra subfolder so `..` does not point to the game root.
+- **Solution**: Close `Client.exe` completely (verify in Task Manager), make sure `TouchPatch\` sits directly inside the game root directory, and run [build.bat](../build.bat) again.
 
-These two patches are outside this DLL and are applied to `Client.exe` alongside the serial and song-pack patches by `Crack\apply_client_patches.py`:
+### 2. build.bat Reports "vcvarsall failed"?
+- **Root Cause**: Visual Studio Build Tools (C++ x86 toolchain) is not installed, or it is installed at a different path than the Visual Studio 2026 Build Tools path configured in [build.bat](../build.bat).
+- **Solution**: If you do not need to modify the source, just copy the prebuilt [CVTouchAPI.dll](../CVTouchAPI.dll) directly — no build tools needed. Otherwise, update the `vcvarsall.bat` path on line 3 of [build.bat](../build.bat) to match your local Visual Studio installation (keeping the `x86` argument).
 
-1. `NexioOpen` on screen originally pushed `"false"` unconditionally (`0x454E8E`). It now jumps to `0x684100`, checking byte `+0xC` of the input object at `0x5A33D8` to display `true` when `1` and `false` otherwise.
-2. `0x468B16` originally used `je` to drop all key states to `5` when the foreground window didn't match the game's recorded handle. Changing it to `jmp` ensures normal key processing always runs so the first tap isn't ignored before focus settles.
+### 3. Screen Taps Do Nothing or wintouch.log Is Not Created?
+- **Root Cause**: If `wintouch.log` never appears, the game did not load this DLL (wrong folder, or accidentally compiled as 64-bit instead of 32-bit x86). If `wintouch.log` logs `pointer target failed` without point entries, permissions or the touchscreen driver mode may be blocking pointer delivery.
+- **Solution**: Verify the 32-bit `CVTouchAPI.dll` is next to `Client.exe`, test left-clicking with a mouse first to confirm `first point` appears in `wintouch.log`, and confirm multi-touch works in Windows itself.
 
-## Rebuilding
+### 4. NexioOpen Still Displays "false" or the First Tap Is Ignored?
+- **Root Cause**: Both behaviors are controlled inside `Client.exe` rather than `CVTouchAPI.dll`.
+- **Solution**: Replace `Client.exe` with the patched build generated by **`TopStar1-Crack-Fix`** to fix both alongside this DLL.
 
-Run `build.bat` inside `TouchPatch` using an x86 Visual Studio 2026 Build Tools environment. It builds `CVTouchAPI.dll` in the current folder, backs up the parent folder's existing `CVTouchAPI.dll` as `CVTouchAPI.nexio.dll` if not already present (without overwriting an existing backup), and copies the new DLL to the parent folder.
-
-## Restoring the Original Nexio Library
-
-Close `Client.exe`, then copy `CVTouchAPI.nexio.dll` in the parent folder over `CVTouchAPI.dll`.
-
-The two byte patches inside `Client.exe` are not reverted by this; to restore `Client.exe` completely, use the original `Client.exe` from the `Crack` folder.
+### 5. Why Are Only Up to 4 Simultaneous Fingers Supported?
+- **Root Cause**: TopStar1's engine allocates room for only 4 touch points inside its input object, leaving no space for a 5th finger.
+- **Solution**: This is a hard limit of the game itself; the patch already delivers the full 4-finger capacity supported by the engine.
