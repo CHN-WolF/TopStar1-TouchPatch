@@ -7,19 +7,13 @@
 ![Input](https://img.shields.io/badge/Input-WM__POINTER%20%7C%20WM__TOUCH%20%7C%20Mouse-C96442?style=flat-square)
 ![MultiTouch](https://img.shields.io/badge/Multi--Touch-Up%20to%204%20Fingers-2E9B5F?style=flat-square)
 
-A drop-in replacement `CVTouchAPI.dll` for **TopStar1 on Windows home PCs and touchscreens**, translating standard Windows multi-touch and mouse input into the Nexio touch callbacks expected by the game. Copy the prebuilt 32-bit [CVTouchAPI.dll](../CVTouchAPI.dll) straight into your game folder for immediate use, or run [build.bat](../build.bat) after editing the C source to rebuild, back up the original DLL, and deploy automatically.
+A drop-in replacement `CVTouchAPI.dll` for **TopStar1 on Windows home PCs and touchscreens**, built to solve these common pain points:
 
----
+- **Touchscreen & mouse incompatibility**: Stock TopStar1 only communicates with cabinet Nexio touch hardware, leaving standard Windows touchscreens completely unresponsive and preventing mouse-only play or testing.
+- **Hold-note drops & false MISS**: Windows press-and-hold and pan gestures delay the first tap; cursor/finger coordinate drift during stationary holds bumps `TouchCount` to `2` (causing `MISS`), and ~20 ms without updates clears active touches.
+- **Diagnostics & rollback friction**: After swapping the DLL it is hard to verify touch delivery, and recompiling risks overwriting the original Nexio library.
 
-## Problems Solved
-
-| Audience/Scenario | Common Pain Point | How This Tool Solves It |
-| :--- | :--- | :--- |
-| **Windows Touchscreen Players** | Stock TopStar1 only communicates with cabinet Nexio touch hardware, leaving standard Windows touchscreens completely unresponsive | **Full Nexio API Shim**: Exports every `CVTouchAPI` symbol the game expects and forwards Windows multi-touch (`WM_POINTER` / `WM_TOUCH`) up to 4 fingers |
-| **Hold-Note & Rhythm Players** | Windows press-and-hold delays the first tap; cursor/finger drift during holds raises `TouchCount` to `2` (causing `MISS`), and ~20 ms silence clears active touches | **Rhythm-Game Touch Tuning**: Disables press-and-hold and pan gestures, suppresses duplicate mouse points while fingers are down, preserves active slots until release, and sends ~4 ms keep-alive callbacks |
-| **Mouse-Only & Testing Setups** | Players without an external touchscreen cannot operate touch screens or test gameplay | **Built-In Mouse Fallback**: Low-level mouse hook and window click capture drive single-point touch seamlessly using a normal mouse |
-| **Troubleshooting Input Issues** | Hard to tell whether the game loaded the shim DLL, attached to the game window, or received multi-touch points | **Runtime `wintouch.log` Diagnostics**: Automatically logs registration, window subclassing, first point coordinates, and multi-touch counts in the game directory |
-| **Developers Rebuilding from Source** | Recompiling and overwriting `CVTouchAPI.dll` risks losing the original Nexio DLL | **Safe Auto-Backup Build Script**: [build.bat](../build.bat) backs up the original DLL as `CVTouchAPI.nexio.dll` once (never overwriting an existing backup) before deploying |
+Copy the prebuilt 32-bit [CVTouchAPI.dll](../CVTouchAPI.dll) straight into your game folder for immediate use, or run [build.bat](../build.bat) after editing the C source to rebuild, back up the original DLL, and deploy automatically.
 
 ---
 
@@ -27,15 +21,16 @@ A drop-in replacement `CVTouchAPI.dll` for **TopStar1 on Windows home PCs and to
 
 ### Full Nexio API Shim & 4-Finger Multi-Touch
 - **Complete Export Compatibility**: Implements `CVTIsReg`, `CVTRegister`, `CVTUnRegister`, `CVTGetDeviceCount`, `CVTGetDevDetail`, `CVTStartDevice`, `CVTEnableTUIO`, and all remaining Nexio stubs via `CVTouchAPI.def` and `CVTouchAPI.c`.
-- **Multi-Source Coordinate Mapping**: Captures `WM_POINTER`, `WM_TOUCH`, and left-mouse clicks, transforms screen coordinates into game client space normalized to `0–32767`, and delivers up to the game engine's **4-finger** maximum.
+- **Multi-Source Coordinate Mapping**: Captures `WM_POINTER`, `WM_TOUCH`, and low-level mouse / window clicks (allowing mouse-only play and testing), transforms screen coordinates into game client space normalized to `0–32767`, and delivers up to the game engine's **4-finger** maximum.
 
 ### Anti-Gesture, Anti-Ghosting & 4 ms Keep-Alive
 - **Windows Gesture Suppression**: Subclasses the game window, calls `RegisterPointerInputTarget`, and disables press-and-hold, single-finger pan, flicks, and tablet feedback so the first tap clicks immediately.
 - **No Hold-Note MISS or Timeout**: Suppresses duplicate mouse cursor points whenever any touch slot is active, keeps held slots alive across frames without `INCONTACT`, and pumps callbacks every ~4 ms (with 1 ms `winmm` timer resolution) to stay well inside the game's ~20 ms timeout.
+- **Runtime `wintouch.log` Diagnostics**: Automatically logs registration, window subclassing, first point coordinates, and multi-touch counts in the game directory to confirm delivery.
 
 ### Prebuilt Drop-In DLL & Safe Rebuild Script
 - **Ready-to-Use Prebuilt Binary**: Ships a compiled 32-bit x86 [CVTouchAPI.dll](../CVTouchAPI.dll) so players can drop it into the game folder without installing Visual Studio.
-- **One-Click Rebuild & Rollback**: Place the folder directly inside the game root alongside `Client.exe` and run [build.bat](../build.bat) to compile, preserve `CVTouchAPI.nexio.dll`, and deploy; pair with `TopStar1-Crack-Fix` for accurate `NexioOpen` HUD status and first-tap focus handling.
+- **One-Click Rebuild & Rollback**: Place the folder directly inside the game root alongside `Client.exe` and run [build.bat](../build.bat) to compile, preserve `CVTouchAPI.nexio.dll` (never overwriting an existing backup), deploy to the parent folder, and clean up build artifacts; pair with `TopStar1-Crack-Fix` for accurate `NexioOpen` HUD status and first-tap focus handling.
 
 ---
 

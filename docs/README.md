@@ -7,19 +7,13 @@
 ![Input](https://img.shields.io/badge/Input-WM__POINTER%20%7C%20WM__TOUCH%20%7C%20Mouse-C96442?style=flat-square)
 ![MultiTouch](https://img.shields.io/badge/Multi--Touch-Up%20to%204%20Fingers-2E9B5F?style=flat-square)
 
-面向 **《TopStar1》Windows 家用与触控屏环境** 的 `CVTouchAPI.dll` 替代动态库，可将标准 Windows 多点触摸与鼠标输入实时映射为游戏原版 Nexio 接口所需的触摸回调。仓库直接提供编译好的 32 位 [CVTouchAPI.dll](../CVTouchAPI.dll) 开箱替换，也可在修改源码后运行 [build.bat](../build.bat) 一键编译并自动备份原库部署。
+面向 **《TopStar1》Windows 家用与触控屏环境** 的 `CVTouchAPI.dll` 替代动态库，专为解决以下常见痛点而设计：
 
----
+- **家用触屏与鼠标无法操作**：原版游戏只识别街机 Nexio 专用触摸库，普通 Windows 触控屏进游戏后完全无响应，没有外接触控屏时也无法用鼠标正常点击与测试。
+- **长按断触与误判 MISS**：Windows 默认长按/平移手势会拦截首下轻点；长按不动时鼠标光标与手指坐标错位容易把 `TouchCount` 抬成 2 导致判 `MISS`，且超过约 20ms 无回调更新会被引擎清空触点。
+- **排查与回滚不便**：替换动态库后难以确认是否成功加载和上报多点坐标，自行编译部署时也容易误覆盖原始 Nexio 库。
 
-## 解决什么痛点
-
-| 角色/场景 | 常见痛点 | 本工具如何解决 |
-| :--- | :--- | :--- |
-| **Windows 触屏玩家** | 原版《TopStar1》只识别街机 Nexio 专用触摸库，家用 Windows 触控屏进游戏后完全无法操作 | **完整 Nexio 接口替代**：导出游戏所需的全部 `CVTouchAPI` 符号，将 Windows 原生多点触摸（`WM_POINTER` / `WM_TOUCH`）映射为最多 4 指实时回调 |
-| **长按音符与连打玩家** | Windows 默认长按手势会延迟首下点击；长按不动时鼠标光标与手指坐标错位导致 `TouchCount` 变 2 判 MISS，或超过约 20ms 无更新被清空 | **音游专项防断触优化**：自动屏蔽长按/单指平移手势、有手指按住时去重鼠标点、保持槽位直至明确抬手，并以约 4ms 高频周期持续上报坐标 |
-| **键鼠测试与普通 PC 玩家** | 没有外接触控屏时无法用鼠标在游戏内正常点击与测试 | **鼠标自动兼容**：通过低级鼠标钩子与窗口左键消息捕获屏幕坐标，纯鼠标点击或拖拽同样可正常驱动单点输入 |
-| **触控问题排查** | 替换后不确定补丁是否被加载、窗口是否绑定成功或是否触发了多点触控 | **内置 `wintouch.log` 诊断日志**：运行时在游戏目录自动记录注册状态、窗口子类化、首点坐标与多点触控计数 |
-| **开发者与自编译用户** | 重新编译替换原版 `CVTouchAPI.dll` 时容易误覆盖原始 Nexio 库且不好恢复 | **自动备份构建脚本**：[build.bat](../build.bat) 首次覆盖前自动将原库备份为 `CVTouchAPI.nexio.dll`（绝不覆盖已有备份），编译完成后自动清理临时文件 |
+仓库直接提供编译好的 32 位 [CVTouchAPI.dll](../CVTouchAPI.dll) 开箱替换，也可在修改源码后运行 [build.bat](../build.bat) 一键重新编译、自动备份原库并部署到上一级游戏目录。
 
 ---
 
@@ -27,15 +21,16 @@
 
 ### Nexio API 完整兼容与 4 指多点触控
 - **全符号导出兼容**：通过 `CVTouchAPI.def` 与 `CVTouchAPI.c` 完整实现游戏启动检测所需的 `CVTIsReg`、`CVTRegister`、`CVTUnRegister`、`CVTGetDeviceCount`、`CVTGetDevDetail`、`CVTStartDevice`、`CVTEnableTUIO` 及全部配套导出函数。
-- **多源输入统一映射**：支持 Windows `WM_POINTER`、`WM_TOUCH` 及鼠标左键采集，将屏幕坐标转换到游戏客户区并归一化至 `0–32767`，最高支持游戏引擎上限的 **4 根手指同时触控**。
+- **多源输入统一映射**：支持 Windows `WM_POINTER`、`WM_TOUCH` 及低级鼠标钩子/窗口左键采集（无触控屏也可纯鼠标点击拖拽），将屏幕坐标转换到游戏客户区并归一化至 `0–32767`，最高支持游戏引擎上限的 **4 根手指同时触控**。
 
 ### 音游防手势、防重影与 4ms 保活
 - **屏蔽系统触控手势**：对游戏窗口子类化并调用 `RegisterPointerInputTarget`，禁用 Windows 长按右键、单指平移、轻拂与视觉反馈，确保第一下轻点即刻生效。
 - **防双点误判与持续保活**：任意多点手指槽位激活时自动忽略重复鼠标点，长按期间不因单帧缺少接触标记而误清槽位，并配合 1ms 精度多媒体定时器每约 4ms 持续回调，避免触发游戏约 20ms 的超时归零。
+- **运行时诊断日志**：在游戏根目录自动输出 `wintouch.log`，记录注册状态、窗口挂钩、首点坐标与多点触控计数，方便快速确认触控生效。
 
 ### 预编译开箱即用与自动备份构建
 - **开箱即用预编译版**：仓库直接附带 32 位 x86 [CVTouchAPI.dll](../CVTouchAPI.dll)，无需安装编译器即可手动备份原库后直接替换使用。
-- **一键编译与安全回滚**：将整个目录放入游戏根目录下（与 `Client.exe` 同级）运行 [build.bat](../build.bat)，即可重新编译、自动保留 `CVTouchAPI.nexio.dll` 备份并部署到游戏根目录；搭配 `TopStar1-Crack-Fix` 还可同步修复 `NexioOpen` 画面显示与首点焦点问题。
+- **一键编译与安全回滚**：将整个目录放入游戏根目录下（与 `Client.exe` 同级）运行 [build.bat](../build.bat)，即可重新编译、自动保留 `CVTouchAPI.nexio.dll` 原库备份（绝不覆盖已有备份）、部署到游戏根目录并清理临时文件；搭配 `TopStar1-Crack-Fix` 还可同步修复 `NexioOpen` 画面显示与首点焦点问题。
 
 ---
 
